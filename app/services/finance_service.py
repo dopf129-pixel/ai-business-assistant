@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from api.ozon_client import OzonClient
+from api.ozon_finance_fields import uses_legacy_discount_points
 
 
 class FinanceService:
@@ -213,6 +214,7 @@ class FinanceService:
             "accrual_type_breakdown": {},
         }
 
+        count_discount_points = uses_legacy_discount_points(accrual_date)
         for accrual in response.get(
             "accruals",
             []
@@ -250,7 +252,8 @@ class FinanceService:
                 self._process_posting(
                     accrual,
                     sku,
-                    result
+                    result,
+                    count_discount_points=count_discount_points,
                 )
 
             self._process_item_fees(
@@ -473,7 +476,7 @@ class FinanceService:
 
 
     def get_daily_discount_points_evidence(self, accrual_date, sku):
-        """Return exact-SKU positive sale rows with explicit bonus evidence.
+        """Return exact-SKU positive sale rows with evidence of legacy points.
 
         This deliberately does not reuse the financial summary: that aggregate
         initializes discount points at zero and cannot distinguish an explicit
@@ -507,6 +510,7 @@ class FinanceService:
                 "status": "FINANCE_DISCOUNT_POINTS_EVIDENCE_PARTIAL",
             }
 
+        count_discount_points = uses_legacy_discount_points(accrual_date)
         records_by_identity = {}
         malformed = 0
         conflicts = 0
@@ -564,6 +568,8 @@ class FinanceService:
                     continue
                 bonus = commission.get("bonus") if isinstance(commission, dict) else None
                 raw_bonus = bonus.get("amount") if isinstance(bonus, dict) else None
+                if not count_discount_points:
+                    raw_bonus = 0
                 try:
                     points = Decimal(str(raw_bonus))
                 except (InvalidOperation, TypeError, ValueError):
@@ -697,7 +703,9 @@ class FinanceService:
         self,
         accrual,
         sku,
-        result
+        result,
+        *,
+        count_discount_points,
     ):
 
         posting = accrual.get(
@@ -756,7 +764,7 @@ class FinanceService:
             )
 
             bonus = commission_data.get("bonus")
-            if bonus is not None:
+            if count_discount_points and bonus is not None:
                 bonus_amount = self._money_amount(bonus)
                 if bonus_amount is None:
                     result["_discount_points_invalid"] = True

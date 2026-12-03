@@ -1,3 +1,8 @@
+# 2026-12-03 — Пересчёт стоимости услуг Ozon
+
+- С 1 декабря по дате начисления поле `commission.bonus` не уменьшает расчётную налоговую базу как баллы за скидки. Пересчёт услуг учитывается в сумме начислений Ozon, полученной из `total_amount`.
+- Если в декабрьском ответе нет готовой суммы реализации, бот восстанавливает выручку по явным `sale_price` и `coinvestment`. Автоподбор баллов учитывает дату возникновения начисления.
+
 # 2026-11-26 — Fix preliminary FIFO for saved cases
 
 - Fixed the range calculation and CSV uploads when a saved FIFO case omits the owner identifier. The bot uses the active store session and still checks the exact product identity.

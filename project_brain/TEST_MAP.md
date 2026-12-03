@@ -1,3 +1,8 @@
+# 2026-12-03 — Пересчёт стоимости услуг Ozon
+
+- `tests/test_discount_points_tax_end_to_end.py` сравнивает расчёты за 30 ноября и 1 декабря: база налога, прибыль, итоговое начисление, источник фактических баллов и восстановление выручки через обычный клиент Ozon на подставленном ответе Seller API.
+- Целевые проверки: 53 успешно. Полный `pytest -q`: 5 601 успешно за 138,16 с.
+
 # 2026-11-26 — Saved case scope in preliminary FIFO
 
 - `tests/test_telegram_fifo_cost_provisional_service.py` and `tests/test_fifo_cost_provisional_fbo_telegram_flow.py` use case payloads that omit the owner, matching the repository. They cover range calculation and both CSV upload forms.
