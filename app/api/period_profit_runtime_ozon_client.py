@@ -58,14 +58,18 @@ class PeriodProfitRuntimeOzonClient(PeriodProfitOzonClient):
         enriched["executed"] = False
         return enriched
 
-    def _normalize_period_profit_canonical_finance(self, endpoint, result):
+    def _normalize_period_profit_canonical_finance(self, endpoint, result, *, accrual_date=None):
         if endpoint != self.FINANCE_ACCRUAL_BY_DAY or not isinstance(result, dict):
-            return super()._normalize_period_profit_canonical_finance(endpoint, result)
+            return super()._normalize_period_profit_canonical_finance(
+                endpoint, result, accrual_date=accrual_date,
+            )
 
         prepared = copy.deepcopy(result)
         accruals = prepared.get("accruals")
         if not isinstance(accruals, list):
-            return super()._normalize_period_profit_canonical_finance(endpoint, prepared)
+            return super()._normalize_period_profit_canonical_finance(
+                endpoint, prepared, accrual_date=accrual_date,
+            )
 
         for accrual in accruals:
             if not isinstance(accrual, dict) or accrual.get("accrued_category") != "POSTING":
@@ -108,4 +112,6 @@ class PeriodProfitRuntimeOzonClient(PeriodProfitOzonClient):
                     "currency": "RUB",
                 }
 
-        return super()._normalize_period_profit_canonical_finance(endpoint, prepared)
+        return super()._normalize_period_profit_canonical_finance(
+            endpoint, prepared, accrual_date=accrual_date,
+        )

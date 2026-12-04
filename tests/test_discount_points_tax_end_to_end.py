@@ -1,3 +1,5 @@
+from api.ozon_client import OzonClient
+from api.period_profit_runtime_ozon_client import PeriodProfitRuntimeOzonClient
 from period_profit_compact_response import compact_period_profit_result
 from period_profit_response import build_period_profit_response
 from services.finance_service import FinanceService
@@ -18,9 +20,11 @@ def _finance_service():
     finance._daily_accrual_cache = {}
     finance._get_accruals_by_day = lambda _day: {
         "error": False,
+        "pages_loaded": 1,
         "accruals": [
             {
                 "accrued_category": "POSTING",
+                "unit_number": "example-posting",
                 "total_amount": _money(800),
                 "posting": {
                     "products": [
@@ -41,7 +45,7 @@ def _finance_service():
     return finance
 
 
-def _summary(selected=False):
+def _summary(selected=False, *, day="2026-08-01"):
     finance = _finance_service()
     base = PeriodProfitSummaryService(
         finance,
@@ -70,8 +74,8 @@ def _summary(selected=False):
     if selected:
         product["_period_profit_selected_scope"] = True
     return tax.calculate(
-        "2026-08-01",
-        "2026-08-01",
+        day,
+        day,
         [product],
     )
 
@@ -110,3 +114,67 @@ def test_selected_products_finance_keeps_points_without_account_fallback():
     assert summary["discount_points"] == 100.0
     assert summary["revenue_tax_base"] == 900.0
     assert summary["tax"] == 54.0
+
+
+
+def test_december_recalculation_does_not_reduce_tax_base_or_change_ozon_net():
+    november = _summary(day="2026-11-30")
+    december = _summary(day="2026-12-01")
+
+    assert november["discount_points"] == 100
+    assert november["tax"] == 54
+    assert december["error"] is False
+    assert december["revenue"] == 1000
+    assert december["discount_points"] == 0
+    assert december["revenue_tax_base"] == 1000
+    assert december["net_accrual"] == november["net_accrual"] == 800
+    assert december["tax"] == 60
+    assert december["profit"] == 440
+
+
+def test_post_cutover_recalculation_is_not_discount_points_evidence():
+    finance = _finance_service()
+    november = finance.get_daily_discount_points_evidence("2026-11-30", "SKU-1")
+    december = finance.get_daily_discount_points_evidence("2026-12-01", "SKU-1")
+
+    assert november["complete"] is True
+    assert november["records"][0]["discount_points"] == "100"
+    assert december["complete"] is True
+    assert december["records"][0]["discount_points"] == "0"
+
+
+def test_recover_december_revenue_from_sale_and_partner_payment(monkeypatch):
+    def get_page(_client, _endpoint, _data, **_options):
+        return {
+            "accruals": [{
+                "accrued_category": "POSTING",
+                "total_amount": _money("78.85"),
+                "posting": {
+                    "products": [{
+                        "sku": "SKU-1",
+                        "commission": {
+                            "sale_price": _money("73.16"),
+                            "coinvestment": _money("0.73"),
+                            "bonus": _money("5.96"),
+                            "sale_commission": _money("-1.00"),
+                        },
+                    }],
+                },
+            }],
+        }
+
+    monkeypatch.setattr(OzonClient, "_post", get_page)
+    finance = _finance_service()
+    del finance._get_accruals_by_day
+    finance.ozon = PeriodProfitRuntimeOzonClient()
+
+    november = finance.get_daily_finance("2026-11-30")
+    december = finance.get_daily_finance("2026-12-01", sku="SKU-1")
+
+    assert november["gross_sales"] == 79.85
+    assert november["discount_points"] == 5.96
+    assert december["gross_sales"] == 73.89
+    assert december["discount_points"] == 0
+    assert december["commission"] == -1
+    assert december["other_fees"] == 5.96
+    assert december["net_accrual"] == 78.85

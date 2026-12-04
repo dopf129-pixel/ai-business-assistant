@@ -3,6 +3,7 @@ import time
 from decimal import Decimal, InvalidOperation
 
 from api.ozon_client import OzonClient
+from api.ozon_finance_fields import uses_legacy_discount_points
 from services.period_profit_operation_diagnostics import current_period_profit_trace
 
 
@@ -49,7 +50,10 @@ class PeriodProfitOzonClient(OzonClient):
             result = super()._post(endpoint, data, **request_options)
 
             if not isinstance(result, dict) or result.get("error") is not True:
-                return self._normalize_period_profit_canonical_finance(endpoint, result)
+                accrual_date = data.get("date") if endpoint == self.FINANCE_ACCRUAL_BY_DAY else None
+                return self._normalize_period_profit_canonical_finance(
+                    endpoint, result, accrual_date=accrual_date,
+                )
 
             status_code = result.get("status_code")
             if status_code not in self.TRANSIENT_STATUS_CODES:
@@ -74,7 +78,7 @@ class PeriodProfitOzonClient(OzonClient):
 
         return result
 
-    def _normalize_period_profit_canonical_finance(self, endpoint, result):
+    def _normalize_period_profit_canonical_finance(self, endpoint, result, *, accrual_date=None):
         if endpoint != self.FINANCE_ACCRUAL_BY_DAY:
             return result
 
@@ -85,6 +89,7 @@ class PeriodProfitOzonClient(OzonClient):
         if not isinstance(accruals, list):
             return self._finance_money_error("ACCRUALS")
 
+        count_discount_points = uses_legacy_discount_points(accrual_date)
         normalized = copy.deepcopy(result)
         diagnostics = self._empty_revenue_diagnostics()
         completeness = self._empty_finance_completeness()
@@ -126,14 +131,14 @@ class PeriodProfitOzonClient(OzonClient):
                 sale_amount = commission.get("sale_amount")
                 if not self._valid_money(sale_amount):
                     recovered_sale_amount = self._recover_sale_amount_from_components(
-                        commission
+                        commission, include_bonus=count_discount_points,
                     )
                     if recovered_sale_amount is None:
                         return self._finance_money_error("SALE_AMOUNT_COMPONENTS")
                     commission["sale_amount"] = recovered_sale_amount
 
                 bonus = commission.get("bonus")
-                if bonus is not None and not self._valid_money(bonus):
+                if count_discount_points and bonus is not None and not self._valid_money(bonus):
                     return self._finance_money_error("DISCOUNT_POINTS")
 
                 # total_amount and sale_amount are formula-critical. seller_price is
@@ -192,12 +197,13 @@ class PeriodProfitOzonClient(OzonClient):
         return normalized
 
     @classmethod
-    def _recover_sale_amount_from_components(cls, commission):
+    def _recover_sale_amount_from_components(cls, commission, *, include_bonus=True):
         if not isinstance(commission, dict):
             return None
 
+        fields = cls.SALE_AMOUNT_COMPONENT_FIELDS if include_bonus else ("sale_price", "coinvestment")
         amounts = []
-        for field in cls.SALE_AMOUNT_COMPONENT_FIELDS:
+        for field in fields:
             amount = cls._money_decimal(commission.get(field))
             if amount is None:
                 return None
@@ -209,13 +215,13 @@ class PeriodProfitOzonClient(OzonClient):
 
         return {
             "amount": format(total, "f"),
-            "currency": cls._component_currency(commission),
+            "currency": cls._component_currency(commission, fields),
         }
 
     @classmethod
-    def _component_currency(cls, commission):
+    def _component_currency(cls, commission, fields):
         currencies = []
-        for field in cls.SALE_AMOUNT_COMPONENT_FIELDS:
+        for field in fields:
             money = commission.get(field)
             if not isinstance(money, dict):
                 continue
